@@ -17,6 +17,7 @@ interface Window {
     };
     window?: {
       pinNote: (payload: { title: string; body: string }) => Promise<{ ok: boolean }>;
+      pinImage: (payload: { title: string; src: string }) => Promise<{ ok: boolean; message?: string }>;
     };
     clipboard?: {
       read: () => Promise<

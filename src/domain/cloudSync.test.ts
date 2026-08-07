@@ -1,6 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import { buildCloudRecordRows, mergeCloudRecords, decryptCloudSnapshot, encryptCloudSnapshot, getLatestCloudSyncAt, mergeCloudStates, stripCloudRuntimeFields, withCloudDeletionTombstones } from './cloudSync';
+import { buildChangedCloudRecordRows, buildCloudRecordRows, mergeCloudRecords, decryptCloudSnapshot, encryptCloudSnapshot, getLatestCloudSyncAt, mergeCloudStates, stripCloudRuntimeFields, withCloudDeletionTombstones } from './cloudSync';
 import { normalizeState } from './store';
+import type { AppState } from './types';
+
+function normalizeCloudTestState(input: Partial<AppState>): AppState {
+  return {
+    ...normalizeState(input),
+    notes: input.notes ?? [],
+    privateNotes: input.privateNotes ?? [],
+    focusNotes: input.focusNotes ?? [],
+    reminders: input.reminders ?? [],
+    tasks: input.tasks ?? [],
+    ledgerBooks: input.ledgerBooks ?? [],
+    ledgerPeople: input.ledgerPeople ?? [],
+    ledgerCategories: input.ledgerCategories ?? [],
+    ledgerEntries: input.ledgerEntries ?? [],
+    schedules: input.schedules ?? [],
+    countdownTimers: input.countdownTimers ?? [],
+    cloudDeletedRecords: input.cloudDeletedRecords ?? []
+  };
+}
 
 describe('cloud sync encryption', () => {
   it('round-trips app state with the correct passphrase', async () => {
@@ -72,6 +91,39 @@ describe('cloud sync encryption', () => {
     expect(noteRows).toHaveLength(1);
     expect(noteRows[0]?.deleted).toBe(true);
     expect(noteRows[0]?.record_updated_at).toBe('2026-07-02T00:00:00.000Z');
+  });
+
+  it('skips unchanged record rows before upsert', async () => {
+    const note = { id: 'note_1', body: 'cloud-note', highlighted: false, createdAt: '2026-07-01T00:00:00.000Z', updatedAt: '2026-07-01T00:00:00.000Z' };
+    const state = normalizeCloudTestState({ notes: [note] });
+
+    const rows = await buildChangedCloudRecordRows(state, 'sync_1', 'passphrase', [{
+      entity: 'notes',
+      recordId: 'note_1',
+      recordUpdatedAt: '2026-07-01T00:00:00.000Z',
+      deleted: false,
+      record: note
+    }]);
+
+    expect(rows).toEqual([]);
+  });
+
+  it('only uploads records newer than cloud', async () => {
+    const oldNote = { id: 'note_1', body: 'old cloud-note', highlighted: false, createdAt: '2026-07-01T00:00:00.000Z', updatedAt: '2026-07-01T00:00:00.000Z' };
+    const newNote = { id: 'note_2', body: 'new local-note', highlighted: false, createdAt: '2026-07-01T00:00:00.000Z', updatedAt: '2026-07-02T00:00:00.000Z' };
+    const state = normalizeCloudTestState({ notes: [oldNote, newNote] });
+
+    const rows = await buildChangedCloudRecordRows(state, 'sync_1', 'passphrase', [{
+      entity: 'notes',
+      recordId: 'note_1',
+      recordUpdatedAt: '2026-07-01T00:00:00.000Z',
+      deleted: false,
+      record: oldNote
+    }]);
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.entity).toBe('notes');
+    expect(rows[0]?.record_id).toBe('note_2');
   });
 
   it('records and applies cloud deletion tombstones', () => {

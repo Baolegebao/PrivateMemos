@@ -16,7 +16,8 @@ contextBridge.exposeInMainWorld('assistantApp', {
     openPath: (targetPath: string) => ipcRenderer.invoke('file:openPath', targetPath)
   },
   window: {
-    pinNote: (payload: { title: string; body: string }) => ipcRenderer.invoke('window:pinNote', payload)
+    pinNote: (payload: { title: string; body: string }) => ipcRenderer.invoke('window:pinNote', payload),
+    pinImage: (payload: { title: string; src: string }) => ipcRenderer.invoke('window:pinImage', payload)
   },
   clipboard: {
     read: () => ipcRenderer.invoke('clipboard:read'),

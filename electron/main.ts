@@ -27,6 +27,7 @@ ipcMain.handle('data:clearDirectory', (_event, payload?: string) => clearDataSto
 ipcMain.handle('file:chooseDirectory', () => chooseDirectory());
 ipcMain.handle('file:saveFiles', (_event, files: Array<{ filename: string; content: Uint8Array | number[] }>, directory?: string) => saveFiles(files, directory));
 ipcMain.handle('window:pinNote', (_event, payload: { title: string; body: string }) => createPinnedNoteWindow(payload));
+ipcMain.handle('window:pinImage', (_event, payload: { title: string; src: string }) => createPinnedImageWindow(payload));
 ipcMain.handle('clipboard:read', () => readClipboardSnapshot());
 ipcMain.handle('clipboard:defaultDirectory', () => getClipboardDefaultDirectory());
 ipcMain.handle('clipboard:chooseDirectory', () => chooseDirectory());
@@ -144,6 +145,7 @@ function createPinnedNoteWindow(payload: { title: string; body: string }) {
     height: 560,
     minWidth: 280,
     minHeight: 260,
+    resizable: true,
     title: payload.title || '钉住笔记',
     alwaysOnTop: true,
     webPreferences: {
@@ -157,6 +159,40 @@ function createPinnedNoteWindow(payload: { title: string; body: string }) {
   return { ok: true };
 }
 
+async function createPinnedImageWindow(payload: { title: string; src: string }) {
+  try {
+    const image = getPinnedImage(payload.src);
+    const size = image.getSize();
+    const htmlPath = path.join(app.getPath('temp'), `private-memos-pinned-image-${crypto.randomUUID()}.html`);
+    await fs.writeFile(htmlPath, buildPinnedImageHtml({
+      title: payload.title || 'Pinned image',
+      src: image.toDataURL()
+    }), 'utf8');
+    const imageWindow = new BrowserWindow({
+      width: Math.min(Math.max(size.width || 520, 360), 960),
+      height: Math.min(Math.max(size.height || 420, 300), 760),
+      minWidth: 260,
+      minHeight: 220,
+      resizable: true,
+      title: payload.title || 'Pinned image',
+      alwaysOnTop: true,
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false
+      }
+    });
+    pinnedWindows.add(imageWindow);
+    imageWindow.on('closed', () => {
+      pinnedWindows.delete(imageWindow);
+      void fs.rm(htmlPath, { force: true });
+    });
+    await imageWindow.loadFile(htmlPath);
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : 'Pin image failed.' };
+  }
+}
+
 function buildPinnedNoteHtml({ title, body }: { title: string; body: string }) {
   const content = renderPinnedNoteContent(body);
   return `<!doctype html><html><head><meta charset="utf-8"><style>
@@ -165,6 +201,25 @@ function buildPinnedNoteHtml({ title, body }: { title: string; body: string }) {
     main{white-space:normal;line-height:1.7;font-size:14px;user-select:text;}
     img{max-width:100%;border-radius:8px;margin:8px 0;display:block;}
   </style></head><body><h1>${escapeHtml(title || '无标题')}</h1><main>${content}</main></body></html>`;
+}
+
+function getPinnedImage(src: string) {
+  const image = src.startsWith('data:image/')
+    ? nativeImage.createFromDataURL(src)
+    : nativeImage.createFromPath(src.startsWith('file://') ? fileURLToPath(src) : src);
+  if (image.isEmpty()) throw new Error('Pinned image is empty or unavailable.');
+  return image;
+}
+
+export function buildPinnedImageHtml({ title, src }: { title: string; src: string }) {
+  return `<!doctype html><html><head><meta charset="utf-8"><style>
+    html,body{height:100%;margin:0;}
+    body{display:grid;grid-template-rows:auto minmax(0,1fr);font-family:Inter,"Microsoft YaHei",sans-serif;background:#132d1e;color:#f4efd8;overflow:hidden;}
+    header{padding:10px 12px 6px;}
+    h1{font-size:18px;margin:0;color:#f4efd8;}
+    main{min-height:0;padding:0 12px 12px;}
+    img{width:100%;height:100%;object-fit:contain;display:block;border-radius:8px;background:#0d1d14;}
+  </style></head><body><header><h1>${escapeHtml(title || 'Pinned image')}</h1></header><main><img src="${escapeHtml(src)}" alt="Pinned image" /></main></body></html>`;
 }
 
 export function renderPinnedNoteContent(body: string) {
