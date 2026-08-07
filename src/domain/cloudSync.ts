@@ -2,12 +2,18 @@
 import { normalizeState } from './store';
 import type { AppState, CloudDeletedRecord, DatedEntity } from './types';
 
-const SNAPSHOT_TABLE = 'private_memos_snapshots';
 const RECORD_TABLE = 'private_memos_records';
 const KDF_ITERATIONS = 210000;
 
 type CloudRecordEntity = CloudDeletedRecord['entity'];
 type SyncableRecord = DatedEntity & object;
+type CloudRecordDraft = {
+  entity: CloudRecordEntity;
+  recordId: string;
+  recordUpdatedAt: string;
+  deleted: boolean;
+  record: SyncableRecord | null;
+};
 
 const RECORD_COLLECTIONS: Array<{ entity: CloudRecordEntity; key: CloudRecordEntity }> = [
   { entity: 'notes', key: 'notes' },
@@ -52,11 +58,6 @@ interface EncryptedCloudPayload {
 interface EncryptedCloudRecordPayload extends EncryptedCloudPayload {
   recordEntity: CloudRecordEntity;
   recordId: string;
-}
-
-interface SnapshotRow {
-  encrypted_payload: EncryptedCloudPayload;
-  updated_at?: string;
 }
 
 interface CloudRecordRow {
@@ -217,33 +218,6 @@ export async function decryptCloudSnapshot(payload: EncryptedCloudPayload, passp
   return normalizeState(parsed.state ?? parsed);
 }
 
-export async function uploadCloudSnapshot(config: CloudSyncConfig, state: AppState): Promise<CloudSyncResult> {
-  const { client, syncId, config: clean } = await getSyncContext(config);
-  const encryptedPayload = await encryptCloudSnapshot(state, clean.passphrase);
-  const { data, error } = await client
-    .from(SNAPSHOT_TABLE)
-    .upsert({ sync_id: syncId, snapshot_version: 1, encrypted_payload: encryptedPayload }, { onConflict: 'sync_id' })
-    .select('updated_at')
-    .single();
-  if (error) throw new Error(error.message);
-  return { updatedAt: data?.updated_at };
-}
-
-export async function downloadCloudSnapshot(config: CloudSyncConfig): Promise<CloudPullResult> {
-  const { client, syncId, config: clean } = await getSyncContext(config);
-  const { data, error } = await client
-    .from(SNAPSHOT_TABLE)
-    .select('encrypted_payload, updated_at')
-    .eq('sync_id', syncId)
-    .maybeSingle<SnapshotRow>();
-  if (error) throw new Error(error.message);
-  if (!data) throw new Error('云端还没有可恢复的数据快照。');
-  return {
-    state: await decryptCloudSnapshot(data.encrypted_payload, clean.passphrase),
-    updatedAt: data.updated_at
-  };
-}
-
 export function getCloudRecordIds(state: AppState): Record<CloudRecordEntity, Set<string>> {
   return RECORD_COLLECTIONS.reduce((result, { entity, key }) => {
     result[entity] = new Set(getCollection(state, key).map((record) => record.id));
@@ -268,47 +242,76 @@ export function withCloudDeletionTombstones(previous: AppState, next: AppState, 
   return deleted.length > 0 ? { ...next, cloudDeletedRecords: [...(next.cloudDeletedRecords ?? []), ...deleted] } : next;
 }
 
-export async function buildCloudRecordRows(state: AppState, syncId: string, passphrase: string): Promise<Array<Record<string, unknown>>> {
-  const rowsByKey = new Map<string, Record<string, unknown>>();
-  const appendRow = (row: Record<string, unknown>) => {
-    const key = `${row.sync_id}:${row.entity}:${row.record_id}`;
+function getCloudRecordDrafts(state: AppState): CloudRecordDraft[] {
+  const rowsByKey = new Map<string, CloudRecordDraft>();
+  const appendRow = (row: CloudRecordDraft) => {
+    const key = `${row.entity}:${row.recordId}`;
     const current = rowsByKey.get(key);
-    if (!current || String(current.record_updated_at ?? '') <= String(row.record_updated_at ?? '')) {
+    if (!current || current.recordUpdatedAt <= row.recordUpdatedAt) {
       rowsByKey.set(key, row);
     }
   };
 
   for (const { entity, key } of RECORD_COLLECTIONS) {
     for (const record of getCollection(state, key)) {
-      const updatedAt = getRecordUpdatedAt(record);
       appendRow({
-        sync_id: syncId,
         entity,
-        record_id: record.id,
-        encrypted_payload: await encryptCloudRecord(entity, record.id, record, updatedAt, passphrase),
-        record_updated_at: updatedAt,
-        deleted: false
+        recordId: record.id,
+        recordUpdatedAt: getRecordUpdatedAt(record),
+        deleted: false,
+        record
       });
     }
   }
 
   for (const deleted of state.cloudDeletedRecords ?? []) {
     appendRow({
-      sync_id: syncId,
       entity: deleted.entity,
-      record_id: deleted.recordId,
-      encrypted_payload: await encryptCloudRecord(deleted.entity, deleted.recordId, null, deleted.deletedAt, passphrase),
-      record_updated_at: deleted.deletedAt,
-      deleted: true
+      recordId: deleted.recordId,
+      recordUpdatedAt: deleted.deletedAt,
+      deleted: true,
+      record: null
     });
   }
 
   return [...rowsByKey.values()];
 }
 
+async function buildCloudRecordRowsFromDrafts(drafts: CloudRecordDraft[], syncId: string, passphrase: string): Promise<Array<Record<string, unknown>>> {
+  return Promise.all(drafts.map(async (draft) => ({
+    sync_id: syncId,
+    entity: draft.entity,
+    record_id: draft.recordId,
+    encrypted_payload: await encryptCloudRecord(draft.entity, draft.recordId, draft.record, draft.recordUpdatedAt, passphrase),
+    record_updated_at: draft.recordUpdatedAt,
+    deleted: draft.deleted
+  })));
+}
+
+function shouldUploadCloudRecordDraft(draft: CloudRecordDraft, cloudRows: CloudRecordDraft[]) {
+  const cloud = cloudRows.find((row) => row.entity === draft.entity && row.recordId === draft.recordId);
+  if (!cloud) return true;
+  if (cloud.deleted !== draft.deleted) return true;
+  return cloud.recordUpdatedAt < draft.recordUpdatedAt;
+}
+
+export async function buildCloudRecordRows(state: AppState, syncId: string, passphrase: string): Promise<Array<Record<string, unknown>>> {
+  return buildCloudRecordRowsFromDrafts(getCloudRecordDrafts(state), syncId, passphrase);
+}
+
+export async function buildChangedCloudRecordRows(state: AppState, syncId: string, passphrase: string, cloudRows: CloudRecordDraft[]): Promise<Array<Record<string, unknown>>> {
+  const drafts = getCloudRecordDrafts(state).filter((draft) => shouldUploadCloudRecordDraft(draft, cloudRows));
+  return buildCloudRecordRowsFromDrafts(drafts, syncId, passphrase);
+}
+
 export async function uploadCloudRecords(config: CloudSyncConfig, state: AppState): Promise<CloudSyncResult> {
-  const { client, syncId, config: clean } = await getSyncContext(config);
+  const { syncId, config: clean } = await getSyncContext(config);
   const rows = await buildCloudRecordRows(state, syncId, clean.passphrase);
+  return uploadCloudRecordRows(config, rows);
+}
+
+async function uploadCloudRecordRows(config: CloudSyncConfig, rows: Array<Record<string, unknown>>): Promise<CloudSyncResult> {
+  const { client } = await getSyncContext(config);
   if (rows.length === 0) return { updatedAt: new Date().toISOString() };
 
   const { data, error } = await client
@@ -453,9 +456,11 @@ export function getLatestCloudSyncAt(pullUpdatedAt?: string, uploadUpdatedAt?: s
 }
 
 export async function syncCloudRecords(config: CloudSyncConfig, state: AppState): Promise<CloudPullResult> {
+  const { syncId, config: clean } = await getSyncContext(config);
   const pullResult = await downloadCloudRecordRows(config);
   const mergedState = mergeCloudRecords(state, pullResult.rows);
-  const uploadResult = await uploadCloudRecords(config, mergedState);
+  const rows = await buildChangedCloudRecordRows(mergedState, syncId, clean.passphrase, pullResult.rows);
+  const uploadResult = await uploadCloudRecordRows(config, rows);
   return {
     state: mergedState,
     updatedAt: getLatestCloudSyncAt(pullResult.updatedAt, uploadResult.updatedAt)

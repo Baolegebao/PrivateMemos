@@ -27,4 +27,12 @@ describe('pinned note window', () => {
 
     expect(content).toContain('<img src="file:///D:/待分类/Private%20Memos/剪贴板图片.png" alt="笔记图片" />');
   });
+  it('renders pinned clipboard images with resizable object-fit layout', async () => {
+    const { buildPinnedImageHtml } = await import('./main.js');
+    const html = buildPinnedImageHtml({ title: 'Clipboard image', src: 'data:image/png;base64,abc' });
+
+    expect(html).toContain('<img src="data:image/png;base64,abc" alt="Pinned image" />');
+    expect(html).toContain('object-fit:contain');
+    expect(html).toContain('height:100%');
+  });
 });

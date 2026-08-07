@@ -3,6 +3,7 @@ import type { CSSProperties, Dispatch, DragEvent, MouseEvent, ReactNode, SetStat
 import {
   Apple,
   Armchair,
+  ArrowLeft,
   Baby,
   BadgeDollarSign,
   Bell,
@@ -151,6 +152,7 @@ const modules: Array<{ key: ModuleKey; label: string; icon: typeof Home }> = [
   { key: 'account', label: '账号', icon: User }
 ];
 const mobileModules = modules.filter((item) => ['home', 'calendar', 'focus', 'notes', 'privateNotes', 'reminders', 'tasks', 'ledger'].includes(item.key));
+const mobileHomeModules = mobileModules.filter((item) => item.key !== 'home');
 const mobileModuleKeys = new Set<ModuleKey>(mobileModules.map((item) => item.key));
 const WEEKDAY_LABELS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 const LAST_LOGIN_ACCOUNT_KEY = 'personal-assistant-ai-last-login-account';
@@ -465,6 +467,15 @@ function isUrlText(value: string) {
   }
 }
 
+function getPreferredLedgerBookId(state: AppState): string | 'all' {
+  const bookIds = new Set(state.ledgerBooks.map((book) => book.id));
+  if (state.lastLedgerBookId && bookIds.has(state.lastLedgerBookId)) return state.lastLedgerBookId;
+  const latestEntry = [...state.ledgerEntries]
+    .sort((a, b) => (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt))
+    .find((entry) => bookIds.has(entry.bookId));
+  return latestEntry?.bookId ?? state.ledgerBooks[0]?.id ?? 'all';
+}
+
 function getCloudSyncChangeKey(state: AppState) {
   return JSON.stringify({
     notes: state.notes,
@@ -547,6 +558,7 @@ export function App() {
   const cloudSyncBusy = useRef(false);
   const cloudSyncPending = useRef(false);
   const cloudSyncActive = useRef<Promise<SyncUpdateStat[] | undefined> | undefined>();
+  const cloudSyncLastStartedAt = useRef(0);
   const syncToastTimer = useRef<number | undefined>();
   const pullRefreshStartY = useRef<number | undefined>();
   const pullRefreshTriggered = useRef(false);
@@ -658,6 +670,7 @@ export function App() {
       if (force) cloudSyncPending.current = true;
       return cloudSyncActive.current;
     }
+    cloudSyncLastStartedAt.current = Date.now();
     cloudSyncBusy.current = true;
     const syncOnce = async (sourceState: AppState, notify: boolean): Promise<SyncUpdateStat[] | undefined> => {
       const result = await syncCloudRecords({
@@ -710,6 +723,11 @@ export function App() {
     return syncTask;
   }
 
+  function runCloudRecordSyncAfterIdle(silent = true, cooldownMs = 5000) {
+    if (Date.now() - cloudSyncLastStartedAt.current < cooldownMs) return cloudSyncActive.current;
+    return runCloudRecordSync(silent);
+  }
+
   async function refreshCloudSync() {
     if (!hasCloudRuntime) {
       await appAlert('请先填写 Supabase URL、publishable key 和同步口令。');
@@ -739,9 +757,9 @@ export function App() {
   useEffect(() => {
     if (!desktopDataLoaded || !hasCloudRuntime) return;
     const syncVisible = () => {
-      if (document.visibilityState === 'visible') void runCloudRecordSync(true);
+      if (document.visibilityState === 'visible') void runCloudRecordSyncAfterIdle(true);
     };
-    const syncFocused = () => void runCloudRecordSync(true);
+    const syncFocused = () => void runCloudRecordSyncAfterIdle(true);
     document.addEventListener('visibilitychange', syncVisible);
     window.addEventListener('focus', syncFocused);
     return () => {
@@ -965,10 +983,19 @@ export function App() {
       onTouchCancel={handlePullRefreshEnd}
     >
       <header className="topbar">
-        <div className="brand-stack">
-          <div className="brand">Private Memos</div>
-          <div className="brand-version">version:0.3.1</div>
-        </div>
+        {mobileApp && activeModule !== 'home' ? (
+          <div className="mobile-topbar-title">
+            <button className="topbar-icon-button" type="button" aria-label="返回首页" onClick={() => setActiveModule('home')}>
+              <ArrowLeft size={18} />
+            </button>
+            <span>{text.nav[activeModule]}</span>
+          </div>
+        ) : (
+          <div className="brand-stack">
+            <div className="brand">Private Memos</div>
+            <div className="brand-version">version:0.3.2</div>
+          </div>
+        )}
         {showGlobalSearch && <label className="global-search">
           <Search size={18} />
           <input value={globalQuery} onChange={(event) => setGlobalQuery(event.target.value)} placeholder={text.globalSearch} aria-label={text.globalSearch} />
@@ -1000,7 +1027,7 @@ export function App() {
       )}
 
       <main className="layout">
-        <nav className="sidebar" aria-label={text.nav.home}>
+        {!mobileApp && <nav className="sidebar" aria-label={text.nav.home}>
           {visibleModules.map((item) => {
             const Icon = item.icon;
             return (
@@ -1010,7 +1037,7 @@ export function App() {
               </button>
             );
           })}
-        </nav>
+        </nav>}
 
         <section className="workspace">
           {activeModule === 'home' && <HomePanel state={state} setState={setState} openCalendarDate={(date) => { setCalendarTargetDate(date); setActiveModule('calendar'); }} setActiveModule={setActiveModule} />}
@@ -1099,6 +1126,7 @@ function formatScheduleFocusDate(value: string) {
 
 function HomePanel({ state, setState, setActiveModule, openCalendarDate }: StatePanelProps & { setActiveModule: (module: ModuleKey) => void; openCalendarDate: (date: string) => void }) {
   const mobileApp = isMobileApp();
+  const text = useText();
   type DashboardCardId = 'summary' | 'todos' | 'reminders' | 'month';
   const summary = getYesterdaySummary(state);
   const openTasks = getOpenTasks(state);
@@ -1191,8 +1219,29 @@ function HomePanel({ state, setState, setActiveModule, openCalendarDate }: State
     </>)
   };
 
+  function openHomeModule(module: ModuleKey) {
+    if (module === 'calendar') {
+      openCalendarDate(todayIso());
+      return;
+    }
+    setActiveModule(module);
+  }
+
   return (
     <>
+    {mobileApp && (
+      <div className="mobile-module-grid" aria-label="功能模块">
+        {mobileHomeModules.map((item) => {
+          const Icon = item.icon;
+          return (
+            <button key={item.key} type="button" className="mobile-module-button" onClick={() => openHomeModule(item.key)}>
+              <Icon size={21} />
+              <span>{text.nav[item.key]}</span>
+            </button>
+          );
+        })}
+      </div>
+    )}
     <div className="dashboard">
       {dashboardOrder.map((id) => cards[id])}
     </div>
@@ -1345,13 +1394,14 @@ function ClipboardPanel({ state, setState, onCopyItem, onOpenDirectory }: StateP
 
   async function pinPreviewImage(item: ClipboardEntry) {
     const src = toFileUrl(item.filePath ?? item.content);
-    await window.assistantApp?.window?.pinNote?.({ title: '剪贴板图片', body: `![图片](${src})` });
+    const result = await window.assistantApp?.window?.pinImage?.({ title: '剪贴板图片', src });
+    if (result && !result.ok) await appAlert(result.message ?? '钉住图片失败。');
   }
 
   return (
     <section className="panel full-panel clipboard-page">
       <div className="pane-header">
-        <h1>剪贴板集合</h1>
+        <h1 className="clipboard-title">剪贴板集合 <span>快捷键：{state.clipboardShortcut?.trim() || 'Ctrl+E'}</span></h1>
         <div className="toolbar">
           <button className="toolbar-button" type="button" onClick={() => void chooseDirectory()}>选择保存目录</button>
           <button className="toolbar-button icon-only" type="button" aria-label="打开保存目录" onClick={() => void onOpenDirectory()}><FolderOpen size={16} /></button>
@@ -1676,6 +1726,7 @@ function NotesPanel({ state, setState }: StatePanelProps) {
   const [to, setTo] = useState('');
   const [calendarDate, setCalendarDate] = useState(todayIso());
   const [mobileDraft, setMobileDraft] = useState<QuickNote | undefined>();
+  const [previewImage, setPreviewImage] = useState<string | undefined>();
   const filteredNotes = sortPinnedItems(state.notes).filter((note) => {
     const date = note.createdAt.slice(0, 10);
     const keyword = query.trim().toLowerCase();
@@ -1755,6 +1806,18 @@ function NotesPanel({ state, setState }: StatePanelProps) {
     setCheckedIds((current) => checked ? [...new Set([...current, id])] : current.filter((item) => item !== id));
   }
 
+  async function insertImages(note: QuickNote, files: FileList | File[]) {
+    const images = await readEmbeddedImageFiles(files);
+    if (images.length === 0) return;
+    updateNote(note.id, { body: appendEmbeddedImagesToBody(note.body, images) });
+  }
+
+  async function insertMobileImages(files: FileList | File[]) {
+    const images = await readEmbeddedImageFiles(files);
+    if (images.length === 0) return;
+    setMobileDraft((current) => current ? { ...current, body: appendEmbeddedImagesToBody(current.body, images) } : current);
+  }
+
   async function exportCheckedNotes() {
     const notes = filteredNotes.filter((note) => checkedIds.includes(note.id)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     if (notes.length === 0) {
@@ -1764,7 +1827,7 @@ function NotesPanel({ state, setState }: StatePanelProps) {
     if (!(await appConfirm(`确定导出 ${notes.length} 条记事吗？`, { title: '导出确认', confirmLabel: '导出' }))) return;
     const paragraphs: DocxParagraph[] = [{ text: '记事导出' }];
     for (const note of notes) {
-      paragraphs.push({ text: note.body || '空记事', color: note.highlighted ? 'FF0000' : undefined });
+      paragraphs.push({ text: stripEmbeddedImageLines(note.body) || '空记事', color: note.highlighted ? 'FF0000' : undefined });
       paragraphs.push({ text: formatDateTime(note.createdAt), color: note.highlighted ? 'FF0000' : undefined });
       paragraphs.push({ text: ' ' });
     }
@@ -1776,7 +1839,7 @@ function NotesPanel({ state, setState }: StatePanelProps) {
     <SplitPanel
       title="记事"
       actions={<ModuleActions view={view} setView={setView} onAdd={addNote} />}
-      list={<div className="module-list-surface"><div className="note-filter-row with-export"><label className="module-search"><Search size={18} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索记事关键词" /></label><input type="date" value={from} onChange={(event) => setFrom(event.target.value)} /><input type="date" value={to} onChange={(event) => setTo(event.target.value)} />{!mobileApp && <ToolbarButton onClick={() => void exportCheckedNotes()}><Download size={16} />导出</ToolbarButton>}</div>{!mobileApp && <label className="checkline select-all-line"><input type="checkbox" checked={filteredNotes.length > 0 && filteredNotes.every((note) => checkedIds.includes(note.id))} onChange={(event) => setCheckedIds(event.target.checked ? filteredNotes.map((note) => note.id) : [])} />全选</label>}<div className="quick-filter-row"><button className="toolbar-button" onClick={() => applyQuickRange('thisWeek')}>本周</button><button className="toolbar-button" onClick={() => applyQuickRange('lastWeek')}>上周</button><button className="toolbar-button" onClick={() => applyQuickRange('thisMonth')}>本月</button><button className="toolbar-button" onClick={() => applyQuickRange('lastMonth')}>上月</button><button className="toolbar-button" onClick={() => applyQuickRange('thisYear')}>本年度</button><button className="toolbar-button" onClick={() => { setQuery(''); setFrom(''); setTo(''); }}>全部</button></div>{view === 'list' ? <DatedList view={view} items={filteredNotes} selectedId={selected?.id} labelOf={(note) => note.body || '空记事'} leadingOf={mobileApp ? undefined : (note) => <input type="checkbox" checked={checkedIds.includes(note.id)} onClick={(event) => event.stopPropagation()} onChange={(event) => toggleChecked(note.id, event.target.checked)} aria-label="选择记事" />} inlineActionsOf={mobileApp ? (note) => <><button className="toolbar-button active" type="button" onClick={() => openMobileNote(note)}>编辑</button><ToolbarButton onClick={() => copyNote(note)}><Copy size={16} />复制</ToolbarButton></> : undefined} onSelect={setSelectedId} contextActions={(note) => [
+      list={<div className="module-list-surface"><div className="note-filter-row with-export"><label className="module-search"><Search size={18} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索记事关键词" /></label><input type="date" value={from} onChange={(event) => setFrom(event.target.value)} /><input type="date" value={to} onChange={(event) => setTo(event.target.value)} />{!mobileApp && <ToolbarButton onClick={() => void exportCheckedNotes()}><Download size={16} />导出</ToolbarButton>}</div>{!mobileApp && <label className="checkline select-all-line"><input type="checkbox" checked={filteredNotes.length > 0 && filteredNotes.every((note) => checkedIds.includes(note.id))} onChange={(event) => setCheckedIds(event.target.checked ? filteredNotes.map((note) => note.id) : [])} />全选</label>}<div className="quick-filter-row"><button className="toolbar-button" onClick={() => applyQuickRange('thisWeek')}>本周</button><button className="toolbar-button" onClick={() => applyQuickRange('lastWeek')}>上周</button><button className="toolbar-button" onClick={() => applyQuickRange('thisMonth')}>本月</button><button className="toolbar-button" onClick={() => applyQuickRange('lastMonth')}>上月</button><button className="toolbar-button" onClick={() => applyQuickRange('thisYear')}>本年度</button><button className="toolbar-button" onClick={() => { setQuery(''); setFrom(''); setTo(''); }}>全部</button></div>{view === 'list' ? <DatedList view={view} items={filteredNotes} selectedId={selected?.id} labelOf={(note) => noteTextLabel(note.body)} leadingOf={mobileApp ? undefined : (note) => <input type="checkbox" checked={checkedIds.includes(note.id)} onClick={(event) => event.stopPropagation()} onChange={(event) => toggleChecked(note.id, event.target.checked)} aria-label="选择记事" />} inlineActionsOf={mobileApp ? (note) => <><button className="toolbar-button active" type="button" onClick={() => openMobileNote(note)}>编辑</button><ToolbarButton onClick={() => copyNote(note)}><Copy size={16} />复制</ToolbarButton></> : undefined} onSelect={setSelectedId} contextActions={(note) => [
         { label: '编辑', run: () => mobileApp ? openMobileNote(note) : setSelectedId(note.id) },
         { label: '复制', run: () => copyNote(note) },
         { label: '删除', run: () => void deleteNote(note), danger: true }
@@ -1787,8 +1850,10 @@ function NotesPanel({ state, setState }: StatePanelProps) {
             <div className="editor-toolbar">
               <ToolbarButton active={selected.highlighted} className="pin-action" onClick={() => updateNote(selected.id, { highlighted: !selected.highlighted })}><Star size={16} />置顶</ToolbarButton>
               <input className="toolbar-date" type="date" value={selected.createdAt.slice(0, 10)} onChange={(event) => updateNoteDate(selected, event.target.value)} />
+              <label className="toolbar-button file-button"><Image size={16} />图片<input type="file" accept="image/*" multiple onChange={(event) => { void insertImages(selected, event.target.files ?? []); event.currentTarget.value = ''; }} /></label>
             </div>
-            <textarea value={selected.body} onChange={(event) => updateNote(selected.id, { body: event.target.value })} placeholder="输入记事正文" />
+            <textarea value={stripEmbeddedImages(selected.body).replace(/\n+$/g, '')} onPaste={(event) => { const files = [...event.clipboardData.files].filter((file) => file.type.startsWith('image/')); if (files.length > 0) { event.preventDefault(); void insertImages(selected, files); } }} onDrop={(event) => { event.preventDefault(); void insertImages(selected, event.dataTransfer.files); }} onDragOver={(event) => event.preventDefault()} onChange={(event) => updateNote(selected.id, { body: mergeNoteTextAndImages(event.target.value, selected.body) })} placeholder="输入记事正文" />
+            <NoteImageStrip body={selected.body} onOpen={setPreviewImage} onDelete={(index) => updateNote(selected.id, { body: removeEmbeddedImageAt(selected.body, index) })} />
           </div>
         ) : <EmptyText>新建一条记事后开始编辑</EmptyText>
       }
@@ -1804,12 +1869,22 @@ function NotesPanel({ state, setState }: StatePanelProps) {
               const time = mobileDraft.createdAt.includes('T') ? mobileDraft.createdAt.slice(10) : 'T00:00:00.000Z';
               setMobileDraft({ ...mobileDraft, createdAt: `${date}${time}` });
             }} />
+            <label className="toolbar-button file-button"><Image size={16} />图片<input type="file" accept="image/*" multiple onChange={(event) => { void insertMobileImages(event.target.files ?? []); event.currentTarget.value = ''; }} /></label>
           </div>
-          <textarea value={mobileDraft.body} onChange={(event) => setMobileDraft({ ...mobileDraft, body: event.target.value })} placeholder="输入记事正文" autoFocus />
+          <textarea value={stripEmbeddedImages(mobileDraft.body).replace(/\n+$/g, '')} onPaste={(event) => { const files = [...event.clipboardData.files].filter((file) => file.type.startsWith('image/')); if (files.length > 0) { event.preventDefault(); void insertMobileImages(files); } }} onDrop={(event) => { event.preventDefault(); void insertMobileImages(event.dataTransfer.files); }} onDragOver={(event) => event.preventDefault()} onChange={(event) => setMobileDraft({ ...mobileDraft, body: mergeNoteTextAndImages(event.target.value, mobileDraft.body) })} placeholder="输入记事正文" autoFocus />
+          <NoteImageStrip body={mobileDraft.body} onOpen={setPreviewImage} onDelete={(index) => setMobileDraft({ ...mobileDraft, body: removeEmbeddedImageAt(mobileDraft.body, index) })} />
           <div className="modal-actions">
             <button className="toolbar-button" type="button" onClick={() => setMobileDraft(undefined)}>取消</button>
             <button className="toolbar-button active" type="button" onClick={() => saveMobileNote(mobileDraft)}>确认</button>
           </div>
+        </section>
+      </div>
+    )}
+    {previewImage && (
+      <div className="modal-backdrop" role="presentation">
+        <section className="modal-panel note-preview-modal" role="dialog" aria-modal="true" aria-label="浏览记事图片">
+          <img className="note-image-full" src={previewImage} alt="记事图片" />
+          <div className="modal-actions"><button className="toolbar-button" type="button" onClick={() => setPreviewImage(undefined)}>关闭</button></div>
         </section>
       </div>
     )}
@@ -1916,9 +1991,9 @@ function PrivateNotesPanel({ state, setState }: StatePanelProps) {
   }
 
   async function insertImages(note: PrivateNote, files: FileList | File[]) {
-    const images = await Promise.all([...files].filter((file) => file.type.startsWith('image/')).map(fileToDataUrl));
+    const images = await readEmbeddedImageFiles(files);
     if (images.length === 0) return;
-    updateNote(note.id, { body: `${note.body}${note.body ? '\n' : ''}${images.map((src) => `![图片](${src})`).join('\n')}` });
+    updateNote(note.id, { body: appendEmbeddedImagesToBody(note.body, images) });
   }
 
   async function exportCheckedPrivateNotes() {
@@ -2249,17 +2324,17 @@ function taskStars(rating?: number) {
 
 function TasksPanel({ state, setState }: StatePanelProps) {
   const mobileApp = isMobileApp();
-  const [selectedId, setSelectedId] = useState<string | undefined>(() => mobileApp ? undefined : state.tasks[0]?.id);
-  const [filter, setFilter] = useState<'all' | 'open' | 'done'>('all');
+  const [selectedId, setSelectedId] = useState<string | undefined>(() => mobileApp ? undefined : state.tasks.find((task) => !task.completed)?.id ?? state.tasks[0]?.id);
+  const [filter, setFilter] = useState<'all' | 'open' | 'done'>('open');
   const [remindUnitByTask, setRemindUnitByTask] = useState<Record<string, 'hours' | 'days'>>({});
   const [completingTaskId, setCompletingTaskId] = useState<string | undefined>();
   const [dueDraft, setDueDraft] = useState<{ taskId: string; date: string; hour: number; minute: number } | undefined>();
   const [mobileTaskDraft, setMobileTaskDraft] = useState<Task | undefined>();
-  const selected = state.tasks.find((task) => task.id === selectedId) ?? (mobileApp ? undefined : state.tasks[0]);
   const completingTask = state.tasks.find((task) => task.id === completingTaskId);
   const visibleTasks = [...state.tasks]
     .filter((task) => filter === 'all' || (filter === 'open' ? !task.completed : task.completed))
     .sort((a, b) => Number(Boolean(b.highlighted)) - Number(Boolean(a.highlighted)) || (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt));
+  const selected = visibleTasks.find((task) => task.id === selectedId) ?? (mobileApp ? undefined : visibleTasks[0]);
   const remindUnitOfSelected = selected ? (remindUnitByTask[selected.id] ?? (selected.remindHoursBefore && selected.remindHoursBefore % 24 === 0 ? 'days' : 'hours')) : 'hours';
   const remindValue = selected?.remindHoursBefore ? (remindUnitOfSelected === 'days' ? selected.remindHoursBefore / 24 : selected.remindHoursBefore) : '';
 
@@ -2497,7 +2572,7 @@ function TasksPanel({ state, setState }: StatePanelProps) {
 
 function LedgerPanel({ state, setState }: StatePanelProps) {
   const mobileApp = isMobileApp();
-  const [bookId, setBookId] = useState<string | 'all'>(state.ledgerBooks[0]?.id ?? 'all');
+  const [bookId, setBookId] = useState<string | 'all'>(() => getPreferredLedgerBookId(state));
   const [selectedId, setSelectedId] = useState<string | undefined>(state.ledgerEntries[0]?.id);
   const [period, setPeriod] = useState<LedgerPeriod>('month');
   const [newBookName, setNewBookName] = useState('');
@@ -2537,6 +2612,20 @@ function LedgerPanel({ state, setState }: StatePanelProps) {
     }));
   }, [state.ledgerCategories, setState]);
 
+  useEffect(() => {
+    if (bookId === 'all' || state.ledgerBooks.some((book) => book.id === bookId)) return;
+    setBookId(getPreferredLedgerBookId(state));
+  }, [bookId, state.ledgerBooks, state.ledgerEntries, state.lastLedgerBookId]);
+
+  function rememberLedgerBook(nextBookId: string) {
+    setState((current) => current.lastLedgerBookId === nextBookId ? current : { ...current, lastLedgerBookId: nextBookId });
+  }
+
+  function selectLedgerBook(nextBookId: string | 'all') {
+    setBookId(nextBookId);
+    if (nextBookId !== 'all') rememberLedgerBook(nextBookId);
+  }
+
   function updateEntry(id: string, patch: Partial<LedgerEntry>) {
     setState((current) => ({ ...current, ledgerEntries: current.ledgerEntries.map((entry) => (entry.id === id ? touch({ ...entry, ...patch }) : entry)) }));
   }
@@ -2556,7 +2645,7 @@ function LedgerPanel({ state, setState }: StatePanelProps) {
     const person = state.ledgerPeople[0] ?? createLedgerPerson();
     const category = state.ledgerCategories.find((item) => item.type === type) ?? createLedgerCategory(type === 'income' ? '工资' : '餐饮', type === 'income' ? '💼' : '🍚', type);
     const entry = createLedgerEntry({ bookId: book.id, personId: person.id, categoryId: category.id, type });
-    setBookId(book.id);
+    selectLedgerBook(book.id);
     setSelectedId(entry.id);
     setDraftEntry(entry);
     setEditingEntryId(undefined);
@@ -2576,13 +2665,17 @@ function LedgerPanel({ state, setState }: StatePanelProps) {
     if (draftEntry?.id === entry.id) {
       setState((current) => ({
         ...current,
+        lastLedgerBookId: entry.bookId,
         ledgerBooks: current.ledgerBooks.some((item) => item.id === entry.bookId) ? current.ledgerBooks : [state.ledgerBooks.find((item) => item.id === entry.bookId) ?? createLedgerBook(), ...current.ledgerBooks],
         ledgerPeople: current.ledgerPeople.some((item) => item.id === entry.personId) ? current.ledgerPeople : [state.ledgerPeople.find((item) => item.id === entry.personId) ?? createLedgerPerson(), ...current.ledgerPeople],
         ledgerCategories: current.ledgerCategories.some((item) => item.id === entry.categoryId) ? current.ledgerCategories : [state.ledgerCategories.find((item) => item.id === entry.categoryId) ?? createLedgerCategory(entry.type === 'income' ? '工资' : '餐饮', entry.type === 'income' ? 'wallet-cards' : 'utensils', entry.type), ...current.ledgerCategories],
         ledgerEntries: [touch(entry), ...current.ledgerEntries]
       }));
       setDraftEntry(undefined);
+    } else {
+      rememberLedgerBook(entry.bookId);
     }
+    setBookId(entry.bookId);
     setSelectedId(entry.id);
     setEditingEntryId(undefined);
   }
@@ -2595,7 +2688,7 @@ function LedgerPanel({ state, setState }: StatePanelProps) {
     const name = (newBookName || nextBookName).trim();
     if (!name) return;
     const book = createLedgerBook(name);
-    setState((current) => ({ ...current, ledgerBooks: [book, ...current.ledgerBooks] }));
+    setState((current) => ({ ...current, lastLedgerBookId: book.id, ledgerBooks: [book, ...current.ledgerBooks] }));
     setBookId(book.id);
     setNewBookName('');
   }
@@ -2637,6 +2730,7 @@ function LedgerPanel({ state, setState }: StatePanelProps) {
     const nextBook = state.ledgerBooks.find((book) => book.id !== bookId);
     setState((current) => ({
       ...current,
+      lastLedgerBookId: nextBook?.id,
       ledgerBooks: current.ledgerBooks.filter((book) => book.id !== bookId),
       ledgerEntries: current.ledgerEntries.filter((entry) => entry.bookId !== bookId)
     }));
@@ -2662,7 +2756,8 @@ function LedgerPanel({ state, setState }: StatePanelProps) {
   function copyEntry(entry: LedgerEntry) {
     const now = new Date().toISOString();
     const copy = { ...entry, id: crypto.randomUUID(), memo: entry.memo ? `${entry.memo} 副本` : '', createdAt: now, updatedAt: now };
-    setState((current) => ({ ...current, ledgerEntries: [copy, ...current.ledgerEntries] }));
+    setState((current) => ({ ...current, lastLedgerBookId: copy.bookId, ledgerEntries: [copy, ...current.ledgerEntries] }));
+    setBookId(copy.bookId);
     setSelectedId(copy.id);
   }
 
@@ -2712,7 +2807,7 @@ function LedgerPanel({ state, setState }: StatePanelProps) {
     <SplitPanel
       className="ledger-split"
       title="记账"
-      actions={<div className="toolbar"><select value={bookId} onChange={(event) => { if (event.target.value === '__new__') startAddBook(); else setBookId(event.target.value); }}><option value="all">全部账本</option>{state.ledgerBooks.map((book) => <option key={book.id} value={book.id}>{book.name}</option>)}<option value="__new__">新增账本...</option></select>{newBookName && <><input className="inline-name-input" value={newBookName} onChange={(event) => setNewBookName(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') confirmAddBook(); }} autoFocus /><button className="toolbar-button" type="button" onClick={confirmAddBook}>确认</button></>}<select value={period} onChange={(event) => setPeriod(event.target.value as LedgerPeriod)}><option value="day">日</option><option value="week">周</option><option value="month">月</option><option value="year">年</option></select><button className="toolbar-button" onClick={() => void renameBook()}>重命名账本</button><button className="toolbar-button danger-action" onClick={() => void requestDeleteBook()}>删除账本</button>{!mobileApp && <IconButton label="导出 Excel" onClick={() => exportLedgerExcel(state, visibleEntries)} icon={Download} />}</div>}
+      actions={<div className="toolbar"><select value={bookId} onChange={(event) => { if (event.target.value === '__new__') startAddBook(); else selectLedgerBook(event.target.value); }}><option value="all">全部账本</option>{state.ledgerBooks.map((book) => <option key={book.id} value={book.id}>{book.name}</option>)}<option value="__new__">新增账本...</option></select>{newBookName && <><input className="inline-name-input" value={newBookName} onChange={(event) => setNewBookName(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') confirmAddBook(); }} autoFocus /><button className="toolbar-button" type="button" onClick={confirmAddBook}>确认</button></>}<select value={period} onChange={(event) => setPeriod(event.target.value as LedgerPeriod)}><option value="day">日</option><option value="week">周</option><option value="month">月</option><option value="year">年</option></select><button className="toolbar-button" onClick={() => void renameBook()}>重命名账本</button><button className="toolbar-button danger-action" onClick={() => void requestDeleteBook()}>删除账本</button>{!mobileApp && <IconButton label="导出 Excel" onClick={() => exportLedgerExcel(state, visibleEntries)} icon={Download} />}</div>}
       list={mobileApp ? mobileLedgerContent : ledgerSummaryContent}
       editor={mobileApp ? <EmptyText>暂无内容</EmptyText> : ledgerEntriesContent}
     />
@@ -2896,13 +2991,18 @@ function LedgerPersonDetails({ state, entries, onSelect }: { state: AppState; en
   );
 }
 
-function AmountCalculator({ value, onConfirm, onCancel }: { value: number; onConfirm: (value: number) => void; onCancel: () => void }) {
+function AmountCalculator({ value, onConfirm, onCancel }: { value: number; onConfirm: (value: number) => void | Promise<void>; onCancel: () => void }) {
   const [expression, setExpression] = useState(String(value || ''));
-  const buttons = ['7', '8', '9', '/', '4', '5', '6', '*', '1', '2', '3', '-', '0', '.', '⌫', '+'];
+  const buttons = ['7', '8', '9', '/', '4', '5', '6', '*', '1', '2', '3', '-', '0', '.', '⌫', '+', '='];
 
   function append(token: string) {
     if (token === '⌫') {
       setExpression((current) => current.slice(0, -1));
+      return;
+    }
+    if (token === '=') {
+      const amount = calculateAmount(expression);
+      if (amount !== undefined) setExpression(String(amount));
       return;
     }
     setExpression((current) => `${current}${token}`);
@@ -2914,14 +3014,14 @@ function AmountCalculator({ value, onConfirm, onCancel }: { value: number; onCon
       await appAlert('金额格式不正确。');
       return;
     }
-    onConfirm(amount);
+    await onConfirm(amount);
   }
 
   return (
-    <div className="calculator-popover">
-      <input value={expression} onChange={(event) => setExpression(event.target.value)} autoFocus />
+    <div className="calculator-popover" onClick={(event) => event.stopPropagation()}>
+      <input value={expression} inputMode="decimal" onChange={(event) => setExpression(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void confirm(); } if (event.key === 'Escape') onCancel(); }} autoFocus />
       <div className="calculator-grid">
-        {buttons.map((button) => <button key={button} type="button" onClick={() => append(button)}>{button}</button>)}
+        {buttons.map((button) => <button key={button} className={button === '=' ? 'calculator-equals' : ''} type="button" onClick={() => append(button)}>{button}</button>)}
       </div>
       <div className="calculator-actions">
         <button className="toolbar-button" type="button" onClick={() => setExpression('')}>清空</button>
@@ -3292,7 +3392,7 @@ function SettingsPanelV2({ state, setState, cloudRuntime, setCloudRuntime, mobil
       <div className="settings-grid">
         <div>
           <span>版本信息</span>
-          <strong>{mobileApp ? '0.3.1 安卓同步版' : '0.3.1 桌面端supabase自动同步版本'}</strong>
+          <strong>{mobileApp ? '0.3.2 安卓同步版' : '0.3.2 桌面端supabase自动同步版本'}</strong>
         </div>
         {!mobileApp && <label>
           <span>开机自启动</span>
@@ -3662,6 +3762,16 @@ function fileToDataUrl(file: File) {
 
 const embeddedImagePattern = /!\[图片]\((data:image\/[^)]+)\)/g;
 
+async function readEmbeddedImageFiles(files: FileList | File[]) {
+  return Promise.all([...files].filter((file) => file.type.startsWith('image/')).map(fileToDataUrl));
+}
+
+function appendEmbeddedImagesToBody(body: string, images: string[]) {
+  if (images.length === 0) return body;
+  const imageLines = images.map((src) => `![图片](${src})`).join('\n');
+  return body ? `${body.replace(/\n+$/g, '')}\n${imageLines}` : imageLines;
+}
+
 function extractEmbeddedImages(body: string) {
   return [...body.matchAll(embeddedImagePattern)].map((match) => match[1]);
 }
@@ -3690,6 +3800,12 @@ function stripEmbeddedImageLines(body: string) {
   return stripEmbeddedImages(body);
 }
 
+function noteTextLabel(body: string, emptyLabel = '空记事') {
+  const text = stripEmbeddedImages(body).trim();
+  if (text) return text;
+  return extractEmbeddedImages(body).length > 0 ? '图片记事' : emptyLabel;
+}
+
 function NoteImageStrip({ body, onOpen, onDelete }: { body: string; onOpen: (src: string) => void; onDelete?: (index: number) => void }) {
   const images = extractEmbeddedImages(body);
   if (images.length === 0) return null;
@@ -3705,13 +3821,73 @@ function NoteImageStrip({ body, onOpen, onDelete }: { body: string; onOpen: (src
   );
 }
 
-function renderNotePreview(body: string) {
-  const parts = body.split(/(!\[图片]\(data:image\/[^)]+\))/g).filter(Boolean);
-  return parts.map((part, index) => {
-    const image = /^!\[图片]\((data:image\/[^)]+)\)$/.exec(part);
-    if (image) return <img key={index} src={image[1]} alt="笔记图片" />;
-    return <p key={index}>{part}</p>;
+function renderInlineNoteText(text: string) {
+  return text.split(/(`[^`\n]+`|\$[^$\n]+\$)/g).filter(Boolean).map((part, index) => {
+    if (part.startsWith('`') && part.endsWith('`')) return <code key={index}>{part.slice(1, -1)}</code>;
+    if (part.startsWith('$') && part.endsWith('$')) return <span key={index} className="math-inline">{part.slice(1, -1)}</span>;
+    return <Fragment key={index}>{part}</Fragment>;
   });
+}
+
+function renderNotePreview(body: string) {
+  const lines = body.replace(/\r\n/g, '\n').split('\n');
+  const nodes: ReactNode[] = [];
+  let paragraph: string[] = [];
+  let codeLines: string[] | undefined;
+  let mathLines: string[] | undefined;
+
+  const flushParagraph = () => {
+    const text = paragraph.join('\n').trimEnd();
+    if (text.trim()) nodes.push(<p key={`p-${nodes.length}`}>{renderInlineNoteText(text)}</p>);
+    paragraph = [];
+  };
+  const flushCode = () => {
+    nodes.push(<pre key={`code-${nodes.length}`} className="note-code-block"><code>{(codeLines ?? []).join('\n')}</code></pre>);
+    codeLines = undefined;
+  };
+  const flushMath = () => {
+    nodes.push(<pre key={`math-${nodes.length}`} className="note-math-block">{(mathLines ?? []).join('\n')}</pre>);
+    mathLines = undefined;
+  };
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (codeLines) {
+      if (trimmed.startsWith('```')) flushCode();
+      else codeLines.push(line);
+      continue;
+    }
+    if (mathLines) {
+      if (trimmed === '$$') flushMath();
+      else mathLines.push(line);
+      continue;
+    }
+    if (trimmed.startsWith('```')) {
+      flushParagraph();
+      codeLines = [];
+      continue;
+    }
+    if (trimmed === '$$') {
+      flushParagraph();
+      mathLines = [];
+      continue;
+    }
+    const image = /^!\[图片]\((data:image\/[^)]+)\)$/.exec(trimmed);
+    if (image) {
+      flushParagraph();
+      nodes.push(<img key={`img-${nodes.length}`} src={image[1]} alt="笔记图片" />);
+      continue;
+    }
+    if (!trimmed) {
+      flushParagraph();
+      continue;
+    }
+    paragraph.push(line);
+  }
+  flushParagraph();
+  if (codeLines) flushCode();
+  if (mathLines) flushMath();
+  return nodes.length > 0 ? nodes : <p className="empty">暂无正文</p>;
 }
 
 function exportLedgerExcel(state: AppState, entries: LedgerEntry[]) {

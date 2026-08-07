@@ -305,6 +305,20 @@ button {
   gap: 8px;
 }
 
+.mobile-topbar-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  font-weight: 800;
+}
+
+.mobile-topbar-title span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .topbar-icon-button {
   width: 38px;
   height: 38px;
@@ -423,6 +437,40 @@ button {
   column-count: 2;
   column-gap: 16px;
   scroll-snap-type: y proximity;
+}
+
+.mobile-module-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(86px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.mobile-module-button {
+  min-height: 72px;
+  display: grid;
+  place-items: center;
+  gap: 6px;
+  border: 1px solid #cdd7ce;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #23372e;
+  font-weight: 700;
+}
+
+.mobile-module-button span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.theme-warm .mobile-module-button,
+.theme-codex .mobile-module-button,
+.theme-dark .mobile-module-button {
+  border-color: color-mix(in srgb, var(--app-fg) 18%, transparent);
+  background: color-mix(in srgb, var(--app-bg) 92%, var(--app-fg));
+  color: var(--app-fg);
 }
 
 .dashboard-card {
@@ -846,6 +894,19 @@ small {
 
 .clipboard-page {
   min-height: calc(100vh - 104px);
+}
+
+.clipboard-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.clipboard-title span {
+  color: #e11d2e;
+  font-size: 0.82em;
+  font-weight: 700;
 }
 
 .clipboard-toolbar {
@@ -1384,10 +1445,47 @@ textarea {
 .note-preview-content {
   max-height: 66vh;
   overflow: auto;
+  overflow-wrap: anywhere;
   user-select: text;
   display: grid;
   gap: 12px;
+}
+
+.note-preview-content p {
+  margin: 0;
+  line-height: 1.65;
   white-space: pre-wrap;
+}
+
+.note-preview-content code,
+.note-code-block,
+.note-math-block {
+  font-family: var(--app-code-font);
+  font-size: var(--app-code-size);
+}
+
+.note-code-block,
+.note-math-block {
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  border: 1px solid color-mix(in srgb, var(--app-fg) 14%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--app-bg) 92%, var(--app-fg));
+  color: var(--app-fg);
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
+.note-preview-content code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--app-fg) 10%, transparent);
+}
+
+.math-inline,
+.note-math-block {
+  font-family: "Cambria Math", "STIX Two Math", "Times New Roman", serif;
 }
 
 .note-preview-content img {
@@ -2071,6 +2169,13 @@ pre,
   color: #17201c;
 }
 
+.calculator-grid .calculator-equals {
+  grid-column: span 4;
+  border-color: #315d4a;
+  background: #e5f2eb;
+  font-weight: 800;
+}
+
 .calculator-actions {
   display: flex;
   justify-content: flex-end;
@@ -2692,6 +2797,11 @@ pre,
     grid-row: 1;
   }
 
+  .mobile-app-shell .mobile-topbar-title {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
   .mobile-app-shell .topbar-actions {
     grid-column: 2;
     grid-row: 1;
@@ -2705,11 +2815,12 @@ pre,
   }
 
   .mobile-app-shell .layout {
-    padding-bottom: 76px;
+    padding-bottom: 0;
     min-width: 0;
   }
 
   .mobile-app-shell .sidebar {
+    display: none;
     grid-template-columns: repeat(7, minmax(0, 1fr));
     grid-auto-columns: auto;
     overflow-x: hidden;
@@ -2916,6 +3027,12 @@ pre,
     overflow: auto;
   }
 
+  .mobile-app-shell .calculator-popover {
+    position: static;
+    width: 100%;
+    margin-top: 8px;
+  }
+
   .mobile-app-shell .summary-row,
   .mobile-app-shell .list-row,
   .mobile-app-shell .date-bucket,
@@ -2926,10 +3043,64 @@ pre,
     overflow-wrap: anywhere;
   }
 
+  .mobile-app-shell .focus-page {
+    border-color: #566166;
+    background: #344044;
+    color: #ead8aa;
+  }
+
+  .mobile-app-shell .focus-page .pane-header h1 {
+    color: #ead8aa;
+  }
+
+  .mobile-app-shell .focus-page .toolbar-button {
+    border-color: #29333a;
+    background: #29333a;
+    color: #b8c979;
+  }
+
+  .mobile-app-shell .focus-board {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    column-width: auto;
+    column-gap: 0;
+    padding-top: 12px;
+  }
+
+  .mobile-app-shell .focus-board .focus-note {
+    width: 100%;
+    margin: 0;
+    border-color: #6f815d;
+    background: #8da370;
+    color: #20312b;
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 10%);
+  }
+
+  .mobile-app-shell .focus-board .focus-note > button:first-child {
+    color: #20312b;
+  }
+
+  .mobile-app-shell .focus-board .focus-note strong {
+    color: #20312b;
+  }
+
+  .mobile-app-shell .focus-board .focus-note span {
+    color: #f2f7ed;
+    text-shadow: 0 1px 1px rgb(32 49 43 / 18%);
+  }
+
+  .mobile-app-shell .focus-actions button,
+  .mobile-app-shell .focus-delete {
+    border-color: rgb(242 247 237 / 48%);
+    background: transparent;
+    color: #20312b;
+  }
+
   .mobile-app-shell .sync-toast {
     top: auto;
     right: 14px;
-    bottom: 88px;
+    bottom: 14px;
     left: 14px;
     max-width: none;
     text-align: center;

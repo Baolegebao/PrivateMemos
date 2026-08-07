@@ -62,6 +62,7 @@ function defaultState(): AppState {
     clipboardLastError: '',
     clipboardShortcut: 'Ctrl+E',
     clipboardShortcutLastError: '',
+    lastLedgerBookId: mainBook.id,
     defaultExportDirectory: '',
     countdownTimers: [createCountdownTimer()],
     stopwatch: { elapsedSeconds: 0, running: false },
@@ -347,6 +348,13 @@ export function normalizeState(input: Partial<AppState>): AppState {
   const ledgerCategories = parsed.ledgerCategories.filter((category) => category.icon !== 'settings');
   const existingCategoryKeys = new Set(ledgerCategories.map((category) => `${category.type}:${category.name}`));
   const missingCategories = fallback.ledgerCategories.filter((category) => !existingCategoryKeys.has(`${category.type}:${category.name}`));
+  const ledgerBookIds = new Set(parsed.ledgerBooks.map((book) => book.id));
+  const latestLedgerEntryBookId = [...parsed.ledgerEntries]
+    .sort((a, b) => (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt))
+    .find((entry) => ledgerBookIds.has(entry.bookId))?.bookId;
+  const lastLedgerBookId = parsed.lastLedgerBookId && ledgerBookIds.has(parsed.lastLedgerBookId)
+    ? parsed.lastLedgerBookId
+    : latestLedgerEntryBookId ?? parsed.ledgerBooks[0]?.id;
   return {
     ...parsed,
     theme: parsed.theme === 'codex' ? 'system' : parsed.theme,
@@ -356,6 +364,7 @@ export function normalizeState(input: Partial<AppState>): AppState {
     clipboardLastError: parsed.clipboardLastError ?? '',
     clipboardShortcut: parsed.clipboardShortcut ?? 'Ctrl+E',
     clipboardShortcutLastError: parsed.clipboardShortcutLastError ?? '',
+    lastLedgerBookId,
     defaultExportDirectory: parsed.defaultExportDirectory ?? '',
     countdownTimers: parsed.countdownTimers ?? [],
     stopwatch: parsed.stopwatch ?? { elapsedSeconds: 0, running: false },

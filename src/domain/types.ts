@@ -179,6 +179,7 @@ export interface AppState {
   clipboardLastError?: string;
   clipboardShortcut?: string;
   clipboardShortcutLastError?: string;
+  lastLedgerBookId?: string;
   defaultExportDirectory?: string;
   countdownTimers?: CountdownTimer[];
   stopwatch?: StopwatchTimer;

@@ -1,6 +1,6 @@
-# Private Memos v0.3.1 Supabase 同步配置
+# Private Memos v0.3.2 Supabase 同步配置
 
-本文档用于配置 Private Memos v0.3.1 的电脑端和手机端自动同步。
+本文档用于配置 Private Memos v0.3.2 的电脑端和手机端自动同步。
 
 当前版本不需要注册软件账号，也不需要在客户端填写 Supabase 登录邮箱或密码。客户端只需要：
 
@@ -29,13 +29,6 @@
 打开 Supabase Dashboard，进入项目的 SQL Editor，新建 Query，执行下面的 SQL。
 
 ```sql
-create table if not exists public.private_memos_snapshots (
-  sync_id text primary key,
-  snapshot_version integer not null default 1,
-  encrypted_payload jsonb not null,
-  updated_at timestamptz not null default now()
-);
-
 create table if not exists public.private_memos_records (
   sync_id text not null,
   entity text not null,
@@ -54,26 +47,9 @@ create index if not exists private_memos_records_sync_updated_idx
 create index if not exists private_memos_records_sync_entity_idx
   on public.private_memos_records (sync_id, entity, record_updated_at desc);
 
-alter table public.private_memos_snapshots enable row level security;
 alter table public.private_memos_records enable row level security;
 
-grant select, insert, update, delete on table public.private_memos_snapshots to anon, authenticated;
 grant select, insert, update, delete on table public.private_memos_records to anon, authenticated;
-
-create or replace function public.set_private_memos_snapshot_updated_at()
-returns trigger
-language plpgsql
-as $$
-begin
-  new.updated_at = now();
-  return new;
-end;
-$$;
-
-drop trigger if exists set_private_memos_snapshot_updated_at on public.private_memos_snapshots;
-create trigger set_private_memos_snapshot_updated_at
-before update on public.private_memos_snapshots
-for each row execute function public.set_private_memos_snapshot_updated_at();
 
 create or replace function public.set_private_memos_records_updated_at()
 returns trigger
@@ -89,32 +65,6 @@ drop trigger if exists set_private_memos_records_updated_at on public.private_me
 create trigger set_private_memos_records_updated_at
 before update on public.private_memos_records
 for each row execute function public.set_private_memos_records_updated_at();
-
-drop policy if exists "private memos snapshots select by sync id" on public.private_memos_snapshots;
-drop policy if exists "private memos snapshots insert by sync id" on public.private_memos_snapshots;
-drop policy if exists "private memos snapshots update by sync id" on public.private_memos_snapshots;
-drop policy if exists "private memos snapshots delete by sync id" on public.private_memos_snapshots;
-
-create policy "private memos snapshots select by sync id"
-on public.private_memos_snapshots for select
-to anon, authenticated
-using (sync_id is not null);
-
-create policy "private memos snapshots insert by sync id"
-on public.private_memos_snapshots for insert
-to anon, authenticated
-with check (sync_id is not null);
-
-create policy "private memos snapshots update by sync id"
-on public.private_memos_snapshots for update
-to anon, authenticated
-using (sync_id is not null)
-with check (sync_id is not null);
-
-create policy "private memos snapshots delete by sync id"
-on public.private_memos_snapshots for delete
-to anon, authenticated
-using (sync_id is not null);
 
 drop policy if exists "private_memos_records_select_by_sync_id" on public.private_memos_records;
 drop policy if exists "private_memos_records_insert_by_sync_id" on public.private_memos_records;
